@@ -136,7 +136,52 @@ function hydrateImages(container){container.querySelectorAll('[data-inline]').fo
 function cards(container,kind){let list=(data.content||[]).filter(c=>c.jenis===kind).sort((a,b)=>Number(a.urutan||0)-Number(b.urutan||0));$(container).innerHTML=list.length?'<div class="content-grid">'+list.map(c=>'<article class="card content-card">'+cover(c)+'<div class="card-body"><span class="meta">'+esc(c.tgl_kegiatan||'')+'</span><h3>'+esc(c.judul)+'</h3><p>'+esc(c.ringkasan)+'</p><button class="btn" data-key="'+esc(c.public_key)+'">Baca selengkapnya</button></div></article>').join('')+'</div>':empty('Belum ada '+(kind==='GALERI'?'galeri':'konten')+' terbit','Konten akan muncul setelah disetujui pengelola.');$(container).querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>open(b.dataset.key));hydrateImages($(container));}
 function open(key){let c=data.content.find(x=>x.public_key===key);if(!c)return;$('detail').innerHTML='<h2>'+esc(c.judul)+'</h2><p class="meta">'+esc(c.tgl_kegiatan||'')+'</p>'+(data.media||[]).filter(m=>m.public_key===key&&(m.inline||safeImg(m.url_media_publik))).map(m=>cover(c,m)).join('')+'<p>'+esc(c.isi_aman||c.ringkasan)+'</p>';$('modal').classList.remove('hidden');hydrateImages($('detail'));$('close').focus();}
 $('close').onclick=()=>$('modal').classList.add('hidden');document.addEventListener('keydown',e=>{if(e.key==='Escape')$('modal').classList.add('hidden');});$('menu').onclick=()=>{$('nav').classList.toggle('open');$('menu').setAttribute('aria-expanded',$('nav').classList.contains('open'));};$('nav').querySelectorAll('a').forEach(a=>a.onclick=()=>{$('nav').classList.remove('open');$('menu').setAttribute('aria-expanded','false');});
-function render(d){data=d||{};renderHero(data);let c=data.config||{};$('school-header').textContent=$('school-title').textContent=c.nama_sekolah||'UPT SMP Negeri 4 Pringsewu';$('slogan').textContent=c.slogan||'Cepat Melayani, Peduli Kesehatan, Sehat Bersama.';$('school-contact').textContent=c.kontak_resmi||'Informasi kontak resmi belum diterbitkan.';$('school-address').textContent=c.alamat_resmi||'';$('notice').textContent=!data.ready?'Portal belum menerima snapshot yang terbit. Hubungi pengelola sekolah.':'';$('notice').classList.toggle('hidden',!$('notice').textContent);let stats=(data.stats||[]).filter(s=>Number(s.count)>=5&&/^\d{4}-\d{2}$/.test(s.periode));if(stats.length){let max=Math.max(...stats.map(s=>Number(s.count)));$('chart-container').innerHTML='<div class="chart">'+stats.map(s=>'<div class="barwrap" title="'+esc(s.periode)+': '+Number(s.count).toLocaleString('id-ID')+' kunjungan"><div class="bartrack"><div class="bar" style="height:'+Math.max(1,100*Number(s.count)/max)+'%"><span class="bval">'+Number(s.count).toLocaleString('id-ID')+'</span></div></div><span class="blabel">'+esc(s.periode)+'</span></div>').join('')+'</div>';$('updated').textContent=data.updated?'Diperbarui: '+data.updated.replace('T',' '):'';}else{$('chart-container').innerHTML=empty('Belum ada statistik terbit','Data ditampilkan setelah ditinjau pengelola.');$('updated').textContent='';}cards('news','BERITA');cards('gallery','GALERI');if((data.content||[]).some(c=>c.jenis==='PROGRAM'))cards('program-content','PROGRAM');}
+const MONTH_LABELS=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const monthValid=v=>/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v||''));
+function jakartaPeriod(d){
+ if(monthValid(d?.currentPeriod))return d.currentPeriod;
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+ return parts.find(x=>x.type==='year').value+'-'+parts.find(x=>x.type==='month').value;
+}
+function safePublishedStats(d,current){
+ const seen=new Set();
+ if(d?.statsEnabled===false||d?.ready!==true)return [];
+ return (Array.isArray(d.stats)?d.stats:[]).filter(r=>{
+  if(!r||!monthValid(r.periode)||r.periode>=current||!Number.isSafeInteger(Number(r.count))||Number(r.count)<5||seen.has(r.periode))return false;
+  seen.add(r.periode);return true;
+ }).map(r=>({periode:r.periode,count:Number(r.count)})).sort((a,b)=>a.periode.localeCompare(b.periode));
+}
+function safeProvisionalStats(d,current){
+ const p=d?.provisional,lower=Number(p?.lowerBound),upper=Number(p?.upperBound),asOf=String(p?.asOf||'');
+ if(d?.ready!==true||d?.statsEnabled!==true||!p||p.periode!==current||!Number.isSafeInteger(lower)||lower<5||lower%5!==0||upper!==lower+4||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(asOf)||asOf.slice(0,7)!==current)return null;
+ return {periode:current,count:lower,upperBound:upper,asOf,provisional:true};
+}
+function renderPublicChart(d){
+ const current=jakartaPeriod(d),year=current.slice(0,4),stats=safePublishedStats(d,current),live=safeProvisionalStats(d,current),years=[...new Set([year,...stats.map(x=>x.periode.slice(0,4))])].sort((a,b)=>Number(b)-Number(a)),filter=$('stats-year');
+ const previous=filter.value;
+ filter.innerHTML=years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join('');
+ filter.value=years.includes(previous)?previous:year;
+ filter.disabled=d?.statsEnabled===false||d?.ready!==true;
+ const draw=()=>{
+  const selected=years.includes(filter.value)?filter.value:year,finals=stats.filter(x=>x.periode.startsWith(selected+'-')),provisional=selected===year?live:null,rows=[...finals,...(provisional?[provisional]:[])];
+  $('updated').textContent=d?.ready&&d.updated?'Snapshot diperbarui: '+String(d.updated).replace('T',' '):'';
+  if(d?.statsEnabled===false){$('chart-container').innerHTML=empty('Publikasi statistik sedang nonaktif','Statistik akan tersedia setelah pengelola mengaktifkan publikasinya.');return;}
+  if(d?.ready!==true){$('chart-container').innerHTML=empty('Statistik belum dapat dimuat','Periksa kembali koneksi atau hubungi pengelola sekolah.');return;}
+  if(!rows.length){$('chart-container').innerHTML=empty('Belum ada statistik terbit untuk '+selected,'Statistik bulan berjalan tersedia sebagai rentang setelah memenuhi batas privasi; angka final tersedia setelah bulan berakhir. Bulan yang belum dirilis bukan berarti nol.');return;}
+  const byMonth=new Map(rows.map(x=>[x.periode,x])),max=Math.max(...rows.map(r=>r.upperBound??r.count)),step=Math.max(5,Math.ceil(max/20)*5),ceiling=step*4,ticks=[ceiling,ceiling-step,ceiling-2*step,ceiling-3*step,0];
+  const plot=MONTH_LABELS.map((label,i)=>{
+   const period=selected+'-'+String(i+1).padStart(2,'0'),row=byMonth.get(period),isLive=row?.provisional===true,published=!!row;
+   const value=published?isLive?row.count.toLocaleString('id-ID')+'–'+row.upperBound.toLocaleString('id-ID'):row.count.toLocaleString('id-ID'):'';
+   const accessible=label+' '+selected+': '+(published?value+' kunjungan selesai'+(isLive?' (rentang sementara, batang menunjukkan batas bawah)':''):period===current?'bulan belum selesai; statistik sementara belum dirilis':period>current?'bulan belum berlangsung':'belum diterbitkan');
+   return '<div class="stat-month '+(published?'stat-published':'stat-withheld')+'" role="img" aria-label="'+esc(accessible)+'"><div class="stat-track">'+(published?'<div class="stat-bar '+(isLive?'stat-provisional':'stat-final')+'" style="height:'+Math.max(1,row.count/ceiling*100)+'%" title="'+esc(accessible)+'"><span class="stat-value">'+esc(value)+'</span></div>':'<span class="stat-missing" title="'+esc(accessible)+'">—</span>')+'</div><span class="stat-label">'+esc(label)+(isLive?'<span class="stat-live-dot" aria-hidden="true"></span>':'')+'</span></div>';
+  }).join('');
+  const liveNote=provisional?'<div class="stat-live-summary"><span class="stat-live-label">Bulan berjalan · Sementara</span><strong>'+provisional.count.toLocaleString('id-ID')+'–'+provisional.upperBound.toLocaleString('id-ID')+' kunjungan</strong><span>Rentang terakhir diterbitkan '+esc(provisional.asOf)+'. Pemeriksaan statistik dijadwalkan harian.</span></div>':'';
+  $('chart-container').innerHTML='<div class="stat-chart-top"><div><h3>Tren kunjungan '+esc(selected)+'</h3><p>'+finals.length+' bulan final'+(provisional?' · 1 bulan sementara':'')+'</p></div><span class="stat-unit">Kunjungan selesai</span></div>'+liveNote+'<div class="stat-scroll"><div class="stat-chart" role="group" aria-label="Diagram batang kunjungan selesai tahun '+esc(selected)+'"><div class="stat-axis" aria-hidden="true">'+ticks.map(t=>'<span>'+t.toLocaleString('id-ID')+'</span>').join('')+'</div><div class="stat-plot" style="--plot-lines:4"><div class="stat-gridlines" aria-hidden="true">'+ticks.map(()=>'<i></i>').join('')+'</div><div class="stat-months">'+plot+'</div></div></div></div><p class="stat-foot"><span class="stat-legend-square" aria-hidden="true"></span> Final <span class="stat-legend-live" aria-hidden="true"></span> Sementara (batang = batas bawah rentang) <span class="stat-legend-dash" aria-hidden="true">—</span> Belum dirilis (bukan nol).</p>';
+ };
+ filter.onchange=draw;draw();
+}
+
+function render(d){data=d||{};renderHero(data);let c=data.config||{};$('school-header').textContent=$('school-title').textContent=c.nama_sekolah||'UPT SMP Negeri 4 Pringsewu';$('slogan').textContent=c.slogan||'Cepat Melayani, Peduli Kesehatan, Sehat Bersama.';$('school-contact').textContent=c.kontak_resmi||'Informasi kontak resmi belum diterbitkan.';$('school-address').textContent=c.alamat_resmi||'';$('notice').textContent=!data.ready?'Portal belum menerima snapshot yang terbit. Hubungi pengelola sekolah.':'';$('notice').classList.toggle('hidden',!$('notice').textContent);renderPublicChart(data);cards('news','BERITA');cards('gallery','GALERI');if((data.content||[]).some(c=>c.jenis==='PROGRAM'))cards('program-content','PROGRAM');}
 function applyPortalBrand(image){
  const custom=image&&['image/jpeg','image/png'].includes(image.mime)&&typeof image.base64==='string'&&image.base64.length<=160000&&/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)?'data:'+image.mime+';base64,'+image.base64:'';
  const src=custom||'assets/logo-sigap.png';
